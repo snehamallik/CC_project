@@ -252,11 +252,39 @@ async function applyVmFirewallRules(
   };
 }
 
+async function cleanupAllVms() {
+  const script = [
+    'sudo systemctl stop nginx >/dev/null 2>&1 || true',
+    'sudo rm -rf /var/www/hybrid-cloud-app /etc/nginx/sites-enabled/hybrid-cloud-app "$HOME/hybrid-app-src"',
+  ].join('\n');
+
+  await Promise.allSettled(['private', 'public'].map(async (dest) => {
+    const target = getTargetConfig(dest);
+
+    if (!target.host || !target.user) return;
+
+    try {
+      await runSshCommand(
+        target,
+        `bash -lc ${shQuote(script)}`,
+        10000
+      );
+
+      console.log(`[Cleanup] Cleaned ${dest} VM.`);
+    } catch (err) {
+      console.log(
+        `[Cleanup] Skipped ${dest} VM (${err.message}).`
+      );
+    }
+  }));
+}
+
 module.exports = {
   getTargetConfig,
   deployToVm,
   getVmFirewallStatus,
   applyVmFirewallRules,
+  cleanupAllVms,
 };
 
 // existing deployToVm function above...
@@ -282,4 +310,5 @@ module.exports = {
   deployToVm,
   getVmFirewallStatus,
   applyVmFirewallRules,
+  cleanupAllVms
 };

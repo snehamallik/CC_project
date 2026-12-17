@@ -6,7 +6,8 @@ const {
   deployToVm,
   getTargetConfig,
   getVmFirewallStatus,
-  applyVmFirewallRules
+  applyVmFirewallRules,
+  cleanupAllVms
 } = require('./deployer');
 
 const app = express();
@@ -180,7 +181,20 @@ app.post('/api/firewall/apply', async (req, res) => {
   }
 });
 
-app.listen(
-  PORT,
-  () => console.log(`Backend running on http://localhost:${PORT}`)
+const server = app.listen(PORT, () =>
+  console.log(`Backend running on http://localhost:${PORT}`)
+);
+let shuttingDown = false;
+async function handleShutdown(signal) {
+  if (shuttingDown) return;
+
+  shuttingDown = true;
+  console.log(`\nReceived ${signal}. Cleaning up VMs...`);
+  server.close();
+  await cleanupAllVms();
+  process.exit(0);
+}
+
+['SIGINT', 'SIGTERM', 'SIGBREAK'].forEach((s) =>
+  process.on(s, () => handleShutdown(s))
 );
