@@ -67,6 +67,7 @@ async function deployToVm({
   buildCommand,
   destination,
   onLog,
+  securityRules,
 }) {
   const target = getTargetConfig(destination);
 
@@ -130,11 +131,14 @@ async function deployToVm({
     'sudo rm -f /etc/nginx/sites-enabled/default',
 
     'sudo nginx -t',
-
     'sudo systemctl restart nginx',
 
-    'HTTP_CODE=$(curl -s -o /tmp/verify_app.html -w "%{http_code}" http://127.0.0.1:80)',
+    ...buildUfwCommands(
+        Boolean(securityRules?.allowHttp),
+        Boolean(securityRules?.allowHttps)
+    ),
 
+    'HTTP_CODE=$(curl -s -o /tmp/verify_app.html -w "%{http_code}" http://127.0.0.1:80)',
     'echo "VERIFY_HTTP_CODE=$HTTP_CODE"',
 
     'if [ "$HTTP_CODE" != "200" ]; then echo "ERROR: health check HTTP $HTTP_CODE" >&2; exit 1; fi',
@@ -168,7 +172,114 @@ async function deployToVm({
   };
 }
 
+function buildUfwCommands(allowHttp, allowHttps) {
+  return [
+    'sudo ufw allow 22/tcp >/dev/null 2>&1 || true',
+    'sudo ufw delete allow 80/tcp >/dev/null 2>&1 || true',
+    'sudo ufw delete deny 80/tcp >/dev/null 2>&1 || true',
+
+    allowHttp
+      ? 'sudo ufw allow 80/tcp >/dev/null 2>&1 || true'
+      : 'sudo ufw deny 80/tcp >/dev/null 2>&1 || true',
+
+    'sudo ufw delete allow 443/tcp >/dev/null 2>&1 || true',
+    'sudo ufw delete deny 443/tcp >/dev/null 2>&1 || true',
+
+    allowHttps
+      ? 'sudo ufw allow 443/tcp >/dev/null 2>&1 || true'
+      : 'sudo ufw deny 443/tcp >/dev/null 2>&1 || true',
+
+    'sudo ufw --force enable >/dev/null 2>&1 || true',
+  ];
+}
+
+function parseUfw(stdout) {
+  return {
+    configured: true,
+    raw: stdout,
+    httpAllowed: /\b80(\/tcp)?\s+ALLOW/i.test(stdout),
+    httpsAllowed: /\b443(\/tcp)?\s+ALLOW/i.test(stdout),
+  };
+}
+
+async function getVmFirewallStatus(destination) {
+  const target = getTargetConfig(destination);
+
+  if (!target.host || !target.user) {
+    return {
+      configured: false,
+      message: `${target.label} is not configured`,
+      httpAllowed: null,
+      httpsAllowed: null,
+    };
+  }
+
+  const { stdout } = await runSshCommand(
+    target,
+    'sudo ufw status',
+    10000
+  );
+
+  return parseUfw(stdout);
+}
+
+async function applyVmFirewallRules(
+  destination,
+  { allowHttp, allowHttps }
+) {
+  const target = getTargetConfig(destination);
+
+  if (!target.host || !target.user) {
+    throw new Error(
+      `${target.label} is not configured`
+    );
+  }
+
+  const script = [
+    ...buildUfwCommands(allowHttp, allowHttps),
+    'sudo ufw status',
+  ].join('\n');
+
+  const { stdout } = await runSshCommand(
+    target,
+    `bash -lc ${shQuote(script)}`,
+    15000
+  );
+
+  return {
+    destination,
+    ...parseUfw(stdout),
+  };
+}
+
 module.exports = {
   getTargetConfig,
   deployToVm,
+  getVmFirewallStatus,
+  applyVmFirewallRules,
+};
+
+// existing deployToVm function above...
+
+function buildUfwCommands(allowHttp, allowHttps) {
+  // ...
+}
+
+function parseUfw(stdout) {
+  // ...
+}
+
+async function getVmFirewallStatus(destination) {
+  // ...
+}
+
+async function applyVmFirewallRules(destination, { allowHttp, allowHttps }) {
+  // ...
+}
+
+module.exports = {
+  getTargetConfig,
+  deployToVm,
+  getVmFirewallStatus,
+  applyVmFirewallRules,
 };

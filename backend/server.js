@@ -2,7 +2,12 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
-const { deployToVm, getTargetConfig } = require('./deployer');
+const {
+  deployToVm,
+  getTargetConfig,
+  getVmFirewallStatus,
+  applyVmFirewallRules
+} = require('./deployer');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -58,7 +63,11 @@ app.post('/api/deployments', (req, res) => {
     branch = 'main',
     buildCommand = 'npm install && npm run build',
     destination = 'private',
-  } = req.body || {};
+    securityRules = {
+        allowHttp: true,
+        allowHttps: false
+    },
+} = req.body || {};
 
   if (!repoUrl || !/^https?:\/\/.+/.test(repoUrl.trim())) {
     return res.status(400).json({
@@ -82,6 +91,7 @@ app.post('/api/deployments', (req, res) => {
       buildCommand || 'npm install && npm run build'
     ).trim(),
     destination,
+    securityRules,
     status: 'deployment_in_progress',
     message: 'Starting deployment...',
     logs: [
@@ -123,6 +133,51 @@ app.post('/api/deployments', (req, res) => {
     });
 
   res.status(202).json(record);
+});
+
+app.get('/api/firewall/status', async (req, res) => {
+  const destination =
+    req.query.destination === 'public'
+      ? 'public'
+      : 'private';
+
+  try {
+    res.json({
+      destination,
+      ...(await getVmFirewallStatus(destination))
+    });
+  } catch (err) {
+    res.status(500).json({
+      destination,
+      configured: false,
+      error: err.message
+    });
+  }
+});
+
+app.post('/api/firewall/apply', async (req, res) => {
+  const destination =
+    req.body?.destination === 'public'
+      ? 'public'
+      : 'private';
+
+  try {
+    const status = await applyVmFirewallRules(
+      destination,
+      {
+        allowHttp: Boolean(req.body?.allowHttp),
+        allowHttps: Boolean(req.body?.allowHttps),
+      }
+    );
+
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({
+      destination,
+      configured: false,
+      error: err.message
+    });
+  }
 });
 
 app.listen(
